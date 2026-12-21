@@ -1,3 +1,4 @@
+using System.Drawing;
 using System.Runtime.InteropServices;
 
 /*  [更新记录]
@@ -60,14 +61,14 @@ public sealed class GameMenu : IDisposable
 
     void ToggleMode() => SetMode(State == Mode.Pinned ? Mode.Auto : Mode.Pinned);
 
-    public bool Handle(ref Message m)
+    public bool Handle(int message, nint wParam, nint lParam)
     {
-        int hit = (int)m.WParam;
+        int hit = (int)wParam;
         int id = hit & 65535;
-        switch (m.Msg)
+        switch (message)
         {
             case 0x111: // 处理菜单命令
-                if (m.LParam != 0) break;
+                if (lParam != 0) break;
                 if (id == Toggle) { ToggleMode(); return true; }
 
                 break;
@@ -80,13 +81,13 @@ public sealed class GameMenu : IDisposable
             case 0xA4: rightDown = hit == 5; return rightDown;
             case 0xA5 when hit == 5 && rightDown: // 在菜单栏松开鼠标右键
                 rightDown = false;
-                var p = Cursor.Position;
+                if (!GetCursorPos(out var p)) break;
                 var list = Modes(false);
                 int choice = TrackPopupMenu(list, 0x102, p.X, p.Y, 0, hwnd, 0);
                 DestroyMenu(list);
                 if (choice != 0) SetMode((Mode)(1-(choice-FirstMode)));
                 return true;
-            case 0x11F when Visible && m.LParam == 0: keepOpen = true; break;
+            case 0x11F when Visible && lParam == 0: keepOpen = true; break;
             case 0x211: keepOpen = false; tracking = true; break; // 进入菜单消息循环
             case 0x212: tracking = false; if (!keepOpen) Dismiss(); break;
             case 0xA0 when State == Mode.Auto: // 鼠标在窗口非客户区内移动
@@ -98,7 +99,7 @@ public sealed class GameMenu : IDisposable
             case 0x200 when State == Mode.Auto && Visible:
             case 0x2A2 when State == Mode.Auto: // 鼠标离开窗口非客户区
             case 0x2A3 when State == Mode.Auto:
-                CheckLeave(Cursor.Position);
+                if (GetCursorPos(out var position)) CheckLeave(position);
                 break;
         }
         return false;
@@ -141,6 +142,7 @@ public sealed class GameMenu : IDisposable
     [DllImport(U)] static extern bool GetClientRect(nint window, out Rect rect);
     [DllImport(U)] static extern bool ScreenToClient(nint window, ref Point point);
     [DllImport(U)] static extern nint SendMessage(nint window,int msg,nint w,nint l);
+    [DllImport(U)] static extern bool GetCursorPos(out Point point);
     const string U = "user32.dll";
     [DllImport(U)] static extern nint CreateMenu();
     [DllImport(U)] static extern nint CreatePopupMenu();

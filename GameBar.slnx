@@ -1,1 +1,4 @@
-<Solution><Project Path="GameBar.csproj" /></Solution>
+<Solution>
+  <Folder Name="/Plugin/">
+    <Project Path="Plugin/Vanilla.csproj" />
+  </Folder><Project Path="GameBar.csproj" /></Solution>

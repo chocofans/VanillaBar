@@ -1,8 +1,24 @@
 class Demo : Form
 {
     GameMenu menu;
-    [STAThread] static void Main()
+    [STAThread] static void Main(string[] args)
     {
+        if (args is ["--identify", var path])
+        {
+            try
+            {
+                var client = ClientBuild.Read(path);
+                Console.WriteLine($"{client.Version} {client.Build} {client.Identifier ?? "unknown"}");
+                Environment.ExitCode = client.Identifier == null ? 1 : 0;
+            }
+            catch (Exception e) when (e is IOException or InvalidOperationException or UnauthorizedAccessException or ArgumentException)
+            {
+                Console.Error.WriteLine(e.Message);
+                Environment.ExitCode = 2;
+            }
+            return;
+        }
+
         ApplicationConfiguration.Initialize();
         Application.Run(new Demo());
     }
@@ -22,7 +38,7 @@ class Demo : Form
     protected override void WndProc(ref Message m)
     {
         if (m.Msg == 2) { menu?.Dispose(); menu = null; }
-        if (menu?.Handle(ref m) == true) return;
+        if (menu?.Handle(m.Msg, m.WParam, m.LParam) == true) return;
         base.WndProc(ref m);
     }
 

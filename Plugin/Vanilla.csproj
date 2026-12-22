@@ -10,4 +10,13 @@
   <ItemGroup>
     <Compile Include="../GameMenu.cs;../ClientBuild.cs" />
   </ItemGroup>
+  <!-- Supply the import libraries even when MSVC is installed without Windows SDK. -->
+  <PropertyGroup>
+    <WindowsLibVersion>10.0.26100.9457</WindowsLibVersion>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(RuntimeIdentifier)' == 'win-x64' and '$(PublishAot)' == 'true'">
+    <PackageDownload Include="Microsoft.Windows.SDK.CPP.x64" Version="[$(WindowsLibVersion)]" />
+    <LinkerArg Include="/LIBPATH:&quot;$(NuGetPackageRoot)\microsoft.windows.sdk.cpp.x64\$(WindowsLibVersion)\c\um\x64&quot;" />
+    <LinkerArg Include="/LIBPATH:&quot;$(NuGetPackageRoot)\microsoft.windows.sdk.cpp.x64\$(WindowsLibVersion)\c\ucrt\x64&quot;" />
+  </ItemGroup>
 </Project>

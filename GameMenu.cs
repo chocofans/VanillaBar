@@ -10,7 +10,7 @@ using System.Runtime.InteropServices;
  * 已测试：265662_265694
  */
 
-public sealed class GameMenu : IDisposable
+public sealed partial class GameMenu : IDisposable
 {
     public enum Mode { Auto = -1, Hidden = 0, Pinned = 1 }
     public Mode State { get; private set; } = Mode.Pinned;
@@ -21,34 +21,68 @@ public sealed class GameMenu : IDisposable
     const int Toggle = 4100, FirstMode = 4110;
     const uint Right = 0x4000, Popup = 0x10;
 
-    public GameMenu(nint window)
+    readonly nint system, systemModes;
+
+    public GameMenu(nint window, ClientBuild client = null)
     {
         hwnd = window;
+        this.client = client;
         if (GetMenu(hwnd) != 0) throw new InvalidOperationException("Window already has a menu.");
         bar = CreateMenu();
-        foreach (var label in new[]{"File","Display","Text Language","Controls","Help","Debug"})
-            AppendMenu(bar, Popup, CreatePopupMenu(), label);
-        AppendMenu(bar, Right, Toggle, "x");
-        var system = GetSystemMenu(hwnd, false);
-        AppendMenu(system, 0x800, 0, null);
-        AppendMenu(system, Popup, Modes(true), "Menu bar");
-        SetMode(State);
+        Require(bar != 0);
+        try
+        {
+            Populate();
+            system = GetSystemMenu(hwnd, false);
+            if (system != 0)
+            {
+                systemModes = Modes();
+                Add(system, Popup, systemModes, "Menu bar");
+            }
+            SetMode(State);
+        }
+        catch
+        {
+            Dispose();
+            throw;
+        }
     }
 
-    nint Modes(bool system)
+    int SystemIndex()
     {
-        var list = CreatePopupMenu();
-        for (int i = 0; i < 3; i++)
-            AppendMenu(list, !system && i == 1-(int)State ? 8u : 0u,
-                FirstMode+i, new[]{"Always show","Always hide","Auto-hide"}[i]);
-        return list;
+        for (int i = GetMenuItemCount(system) - 1; i >= 0; i--)
+            if (GetSubMenu(system, i) == systemModes) return i;
+        return -1;
     }
 
+    string ModeLabel(int i) => i switch
+    {
+        0 => T("Always show", "始终显示"),
+        1 => T("Always hide", "始终隐藏"),
+        _ => T("Auto-hide", "自动隐藏")
+    };
+
+    nint Modes()
+    {
+        var list = NewPopup();
+        try
+        {
+            for (int i = 0; i < 3; i++)
+                Add(list, i == 1-(int)State ? 8u : 0u, FirstMode+i, ModeLabel(i));
+            return list;
+        }
+        catch
+        {
+            DestroyMenu(list);
+            throw;
+        }
+    }
     public void SetMode(Mode mode)
     {
         State = mode;
         fromCaption = false;
-        ModifyMenu(bar, Toggle, Right, Toggle, mode == Mode.Pinned ? "x" : "+");
+        Require(ModifyMenu(bar, Toggle, Right, Toggle, mode == Mode.Pinned ? "x" : "+"));
+        RefreshChecks();
         Show(mode == Mode.Pinned);
     }
 
@@ -67,11 +101,11 @@ public sealed class GameMenu : IDisposable
         int id = hit & 65535;
         switch (message)
         {
+            case 0x116: RefreshChecks(); break; // WM_INITMENU
             case 0x111: // 处理菜单命令
-                if (lParam != 0) break;
+                if (lParam != 0 || hit != id) break;
                 if (id == Toggle) { ToggleMode(); return true; }
-
-                break;
+                return Execute((Command)id);
             case 0x112: // 处理系统菜单命令
                 if (id >= FirstMode && id <= FirstMode+2)
                 { SetMode((Mode)(1-(id-FirstMode))); return true; }
@@ -82,7 +116,7 @@ public sealed class GameMenu : IDisposable
             case 0xA5 when hit == 5 && rightDown: // 在菜单栏松开鼠标右键
                 rightDown = false;
                 if (!GetCursorPos(out var p)) break;
-                var list = Modes(false);
+                var list = Modes();
                 int choice = TrackPopupMenu(list, 0x102, p.X, p.Y, 0, hwnd, 0);
                 DestroyMenu(list);
                 if (choice != 0) SetMode((Mode)(1-(choice-FirstMode)));
@@ -131,7 +165,11 @@ public sealed class GameMenu : IDisposable
         disposed = true;
         if (Visible) SetMenu(hwnd, 0);
         DestroyMenu(bar);
-        GetSystemMenu(hwnd, true);
+        if (systemModes != 0)
+        {
+            int index = SystemIndex();
+            if (index >= 0) DeleteMenu(system, (uint)index, 0x400);
+        }
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -144,15 +182,15 @@ public sealed class GameMenu : IDisposable
     [DllImport(U)] static extern nint SendMessage(nint window,int msg,nint w,nint l);
     [DllImport(U)] static extern bool GetCursorPos(out Point point);
     const string U = "user32.dll";
-    [DllImport(U)] static extern nint CreateMenu();
-    [DllImport(U)] static extern nint CreatePopupMenu();
+    [DllImport(U,SetLastError=true)] static extern nint CreateMenu();
+    [DllImport(U,SetLastError=true)] static extern nint CreatePopupMenu();
     [DllImport(U)] static extern nint GetMenu(nint window);
     [DllImport(U)] static extern nint GetSystemMenu(nint window, bool reset);
     [DllImport(U, SetLastError=true)] static extern bool SetMenu(nint window,nint menu);
     [DllImport(U)] static extern bool DrawMenuBar(nint window);
     [DllImport(U)] static extern bool DestroyMenu(nint menu);
-    [DllImport(U,CharSet=CharSet.Unicode)] static extern bool AppendMenu(nint menu,uint flags,nint id,string caption);
-    [DllImport(U,CharSet=CharSet.Unicode)] static extern bool ModifyMenu(nint menu,uint item,uint flags,nint id,string caption);
+    [DllImport(U,SetLastError=true,CharSet=CharSet.Unicode)] static extern bool AppendMenu(nint menu,uint flags,nint id,string caption);
+    [DllImport(U,SetLastError=true,CharSet=CharSet.Unicode)] static extern bool ModifyMenu(nint menu,uint item,uint flags,nint id,string caption);
     [DllImport(U)] static extern int TrackPopupMenu(nint menu,uint flags,int x,int y,int reserved,nint window,nint rect);
     [DllImport(U)] static extern int GetSystemMetricsForDpi(int index,uint dpi);
     [DllImport(U)] static extern uint GetDpiForWindow(nint window);

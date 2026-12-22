@@ -8,7 +8,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="../GameMenu.cs;../ClientBuild.cs" />
+    <Compile Include="../GameMenu.cs;../MenuCommands.cs;../ClientBuild.cs" />
   </ItemGroup>
   <!-- Supply the import libraries even when MSVC is installed without Windows SDK. -->
   <PropertyGroup>

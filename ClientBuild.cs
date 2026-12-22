@@ -23,34 +23,82 @@ public sealed record ClientBuild
 
     public static ClientBuild Read(string clientPath)
     {
-        string directory = Path.GetFullPath(clientPath);
-        if (File.Exists(directory))
-            directory = Path.Combine(Path.GetDirectoryName(directory)!, Path.GetFileNameWithoutExtension(directory) + "_Data");
-        if (!File.Exists(Path.Combine(directory, "globalgamemanagers")))
-            directory = Directory.EnumerateDirectories(directory, "*_Data")
-                .Single(d => File.Exists(Path.Combine(d, "globalgamemanagers")));
-
-        return ReadMetadata(File.ReadAllBytes(Path.Combine(directory, "globalgamemanagers")));
-    }
-
-    static ClientBuild ReadMetadata(ReadOnlySpan<byte> data)
-    {
-        ClientBuild result = null;
-        // Unity 字符串以小端字节长度开头，起始位置按四字节对齐。
-        for (int i = 0; i <= data.Length - 4; i += 4)
+        ArgumentException.ThrowIfNullOrWhiteSpace(clientPath);
+        const string metadata = "globalgamemanagers";
+        string path = Path.GetFullPath(clientPath);
+        if (File.Exists(path))
         {
-            int length = BinaryPrimitives.ReadInt32LittleEndian(data[i..]);
-            if (length is < 11 or > 15 || length > data.Length - i - 4) continue;
-            var value = data.Slice(i + 4, length);
-            int split = value.IndexOf((byte)'_');
-            if (split is < 5 or > 7 || length - split - 1 is < 5 or > 7) continue;
-            if (value[..split].ContainsAnyExceptInRange((byte)'0', (byte)'9') ||
-                value[(split + 1)..].ContainsAnyExceptInRange((byte)'0', (byte)'9')) continue;
-            var candidate = Parse(Encoding.ASCII.GetString(value));
-            if (result != null && candidate != result)
-                throw new InvalidDataException("发现多个不同的版本号。");
-            result = candidate;
+            if (!Path.GetFileName(path).Equals(metadata, StringComparison.OrdinalIgnoreCase))
+            {
+                if (!Path.GetExtension(path).Equals(".exe", StringComparison.OrdinalIgnoreCase))
+                    throw new ArgumentException("请选择客户端 exe、数据目录或 globalgamemanagers。");
+                path = Path.Combine(Path.GetDirectoryName(path)!, Path.GetFileNameWithoutExtension(path) + "_Data", metadata);
+            }
         }
-        return result ?? throw new InvalidDataException("未找到客户端版本号。");
+        else
+        {
+            if (!Directory.Exists(path)) throw new DirectoryNotFoundException($"路径不存在：{path}");
+            var direct = Path.Combine(path, metadata);
+            if (File.Exists(direct)) path = direct;
+            else
+            {
+                var files = Directory.EnumerateDirectories(path, "*_Data")
+                    .Select(d => Path.Combine(d, metadata)).Where(File.Exists).Take(2).ToArray();
+                path = files.Length switch
+                {
+                    0 => throw new FileNotFoundException($"未找到 {metadata}：{path}"),
+                    1 => files[0],
+                    _ => throw new InvalidDataException("存在多个客户端，请指定具体的 exe 或 *_Data 目录。")
+                };
+            }
+        }
+
+        using var file = File.OpenRead(path);
+        return ReadMetadata(file);
     }
+
+    static ClientBuild ReadMetadata(Stream file)
+    {
+        ClientBuild pair = null, single = null;
+        bool ambiguousSingle = false;
+        // Unity 字符串按 4 字节对齐。保留跨块的最长记录尾部（4 + 15 字节）。
+        const int block = 65536;
+        byte[] buffer = new byte[block + 16];
+        int retained = 0;
+        while (true)
+        {
+            int size = retained + file.ReadAtLeast(buffer.AsSpan(retained), buffer.Length - retained, false);
+            var data = buffer.AsSpan(0, size);
+            for (int i = 0; i < block && i <= size - 4; i += 4)
+            {
+                int length = BinaryPrimitives.ReadInt32LittleEndian(data[i..]);
+                if (length is not (>= 5 and <= 7 or >= 11 and <= 15) || length > size - i - 4) continue;
+                var value = data.Slice(i + 4, length);
+                if (length <= 7)
+                {
+                    if (pair != null || ambiguousSingle || !Digits(value)) continue;
+                    var candidate = Parse(Encoding.ASCII.GetString(value));
+                    ambiguousSingle = single != null && candidate != single;
+                    single = candidate;
+                    continue;
+                }
+                int split = value.IndexOf((byte)'_');
+                if (split < 0 || !Digits(value[..split]) || !Digits(value[(split + 1)..])) continue;
+                var version = Parse(Encoding.ASCII.GetString(value));
+                if (pair != null && pair != version)
+                    throw new InvalidDataException($"发现冲突的版本号：{pair.Version}、{version.Version}。");
+                pair = version;
+            }
+            if (size <= block) break;
+            retained = size - block;
+            data[block..].CopyTo(buffer);
+        }
+        // 组合版本优先，避免普通数字字段干扰。
+        if (pair != null) return pair;
+        if (ambiguousSingle) throw new InvalidDataException("存在多个不同的单段版本号。");
+        return single ?? throw new InvalidDataException("未找到客户端版本号，文件可能为空、截断或格式不支持。");
+    }
+
+    static bool Digits(ReadOnlySpan<byte> value) =>
+        value.Length is >= 5 and <= 7 && !value.ContainsAnyExceptInRange((byte)'0', (byte)'9');
 }

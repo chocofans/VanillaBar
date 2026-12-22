@@ -3,15 +3,17 @@ class Demo : Form
     GameMenu menu;
     [STAThread] static void Main(string[] args)
     {
-        if (args is ["--identify", var path])
+        if (args is ["--identify", ..])
         {
+            Console.OutputEncoding = new System.Text.UTF8Encoding(false);
             try
             {
-                var client = ClientBuild.Read(path);
+                if (args.Length != 2) throw new ArgumentException("Usage: GameBar --identify <path>");
+                var client = ClientBuild.Read(args[1]);
                 Console.WriteLine($"{client.Version} {client.Build} {client.Identifier ?? "unknown"}");
                 Environment.ExitCode = client.Identifier == null ? 1 : 0;
             }
-            catch (Exception e) when (e is IOException or InvalidOperationException or UnauthorizedAccessException or ArgumentException)
+            catch (Exception e) when (e is InvalidDataException or IOException or InvalidOperationException or UnauthorizedAccessException or ArgumentException)
             {
                 Console.Error.WriteLine(e.Message);
                 Environment.ExitCode = 2;
